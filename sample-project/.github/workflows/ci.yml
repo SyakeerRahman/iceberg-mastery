@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  stack-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test deps
+        run: pip install requests pytest
+
+      - name: Bring up stack
+        working-directory: sample-project
+        run: docker compose up -d
+
+      - name: Wait for REST catalog
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8181/v1/config; then
+              echo "ready"; exit 0
+            fi
+            echo "waiting ($i)..."; sleep 5
+          done
+          echo "REST catalog did not start"; exit 1
+
+      - name: Smoke tests
+        working-directory: sample-project
+        run: pytest tests/test_smoke.py -v
+
+      - name: Seed + assert
+        working-directory: sample-project
+        run: pytest tests/test_seed.py -v
+
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: sample-project
+        run: docker compose logs --no-color
+
+      - name: Tear down
+        if: always()
+        working-directory: sample-project
+        run: docker compose down -v
